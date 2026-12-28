@@ -1,7 +1,7 @@
 #! /usr/bin/env scrippo
 @info
   --name tropolab
-  --version 0.2.0
+  --version 0.3.0
   --description "TropoLab forecasts, outlooks, and weather alerts"
 
 @import scrippo/*
