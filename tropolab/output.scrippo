@@ -1,0 +1,90 @@
+resolve_output_format()
+  command -v jq >/dev/null || throw 1 "tropolab requires jq"
+  local selected=$output config_path="$HOME/.tropolab/config.json"
+  if $json
+    selected=json
+  elif $yaml
+    selected=yaml
+  elif $table
+    selected=table
+  elif [[ -z $selected ]]
+    selected=json
+    if [[ -f $config_path ]]
+      selected="$(jq -er 'if has("DEFAULT_OUTPUT_FORMAT") then .DEFAULT_OUTPUT_FORMAT | strings else "json" end' "$config_path")" ||
+        throw 1 "Set DEFAULT_OUTPUT_FORMAT to json, yaml, or table with tropolab configure"
+  case $selected
+    json | yaml | table) -> "$selected"
+    *) throw 1 "Set DEFAULT_OUTPUT_FORMAT to json, yaml, or table with tropolab configure"
+
+render_output(format kind document [stream<bool=false>])
+  case $format
+    json) printf '%s\n' "$document"
+    yaml)
+      if $stream
+        printf '%s\n' '---' || return 1
+      render_yaml "$document"
+    table)
+      render_table "$kind" "$document" "$stream" || return 1
+      if $stream
+        printf '\n'
+
+render_yaml(document)
+  jq -r '
+    def hex4:
+      . as $code
+      | [4096, 256, 16, 1]
+      | map((($code / . | floor) % 16) as $i | "0123456789abcdef"[$i:($i+1)])
+      | join("");
+    # JSON quoting also works in YAML. Escape additional non-printable YAML characters.
+    def quoted:
+      tojson
+      | gsub("(?<char>[\u007f-\u009f\u2028\u2029\ufffe\uffff])";
+          "\\u" + (.char | explode[0] | hex4));
+    def block:
+      (type == "object" or type == "array") and length > 0;
+    def yaml($indent):
+      def entry($prefix; $value):
+        if $value | block then
+          ($indent + $prefix), ($value | yaml($indent + "  "))
+        else $indent + $prefix + " " + ($value | quoted) end;
+      if block then
+        if type == "object" then to_entries[] | entry((.key | quoted) + ":"; .value)
+        else .[] | entry("-"; .) end
+      else $indent + quoted end;
+    yaml("")
+  ' <<< "$document"
+
+render_table(kind document stream<bool>)
+  jq -r --arg kind "$kind" --argjson stream "$stream" '
+    def forecast_rows:
+      . as $run
+      | (.hourly | keys - ["time"]) as $fields
+      | ["Valid time (UTC)", "Initialized (UTC)"] + [
+          ($fields | .[]) as $field | $field + ($run.units[$field] | if . then " (" + . + ")" else "" end)
+        ],
+        (.hourly.time | to_entries[] | .key as $index
+          | [.value, $run.initialization] + [($fields | .[]) | $run.hourly[.][$index]]);
+    def rows:
+      if $kind == "forecast" then forecast_rows
+      elif $kind == "models" then
+        ["Model", "Name", "Aliases", "Available", "Step (min)", "Horizon (h)"],
+        (.models[] | [.id, .name, ((.aliases // []) | join(", ")), .available, .interval_minutes, .horizon_hours])
+      elif $kind == "outlooks" then
+        ["Day", "Risk", "Issued (UTC)", "Valid (UTC)", "Until (UTC)"],
+        ((if $stream then [.] else .outlooks end)[] |
+          [.day, (.categorical.label // .risk.label), .issued_utc, .valid_utc, .valid_until_utc])
+      elif $kind == "alerts" then
+        ["Event", "Sent (UTC)", "Expires (UTC)", "Headline"],
+        ((if $stream then [.] else .alerts end)[] | [(.event // .kind), .sent_utc, .expires_utc, .headline])
+      else
+        ["Setting", "Value"], (to_entries[] | [.key, .value])
+      end;
+    def cell: if . == null then "" else tostring | gsub("[[:cntrl:]]"; " ") end;
+    [rows | map(cell)] as $rows
+    | [$rows | transpose[] | map(length) | max] as $widths
+    | ($rows | .[]) | to_entries | map(
+        .key as $i | .value as $text
+        | if $i == ($widths | length) - 1 then $text
+          else $text + (" " * (($widths | .[$i]) - ($text | length))) end
+      ) | join("  ")
+  ' <<< "$document"

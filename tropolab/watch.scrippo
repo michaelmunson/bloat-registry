@@ -43,7 +43,7 @@ emit_forecast(predicates)
         . as $index | all(($predicates)[]; . as $condition | ($hourly)[$condition.field][$index] | compare($condition)))'
   matched="$(jq -r --argjson predicates "$predicates" "$filter" <<< "$api_response")" || return 2
   if $matched
-    printf '%s\n' "$api_response" || return 1
+    render_output "$output_format" forecast "$api_response" true || return 1
   last_initialization=$initialization
 
 emit_items(kind)
@@ -61,7 +61,7 @@ emit_items(kind)
     identity=${record%%$'\t'*}
     payload=${record#*$'\t'}
     if [[ -z ${seen["$identity"]+present} ]]
-      printf '%s\n' "$payload" || return 1
+      render_output "$output_format" "$kind" "$payload" true || return 1
       seen["$identity"]=1
 
 run_request(mode route period<int> poll_query<ref list> predicates)
@@ -70,7 +70,9 @@ run_request(mode route period<int> poll_query<ref list> predicates)
     fetch "$mode" "$route" "$period" poll_query || return 1
     if [[ $kind == alerts ]]
       report_alert_errors
-    printf '%s\n' "$api_response"
+    if [[ $route == forecast/models ]]
+      kind=models
+    render_output "$output_format" "$kind" "$api_response"
     return $?
 
   local -A seen=()

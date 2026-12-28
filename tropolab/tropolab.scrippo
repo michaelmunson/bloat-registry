@@ -7,31 +7,49 @@
 @import scrippo/*
 @import scrippo/config
 @import ./auth.scrippo
+@import ./output.scrippo
 @import ./request.scrippo
 @import ./watch.scrippo
 
 @define type models<str>
+@define type output_formats<{json yaml table}>
+@define interface output_options(
+  [--output<output_formats>] | [--json] | [--yaml] | [--table]  #? Override DEFAULT_OUTPUT_FORMAT (default json)
+)
 @define interface locparams(
   [--lat<str> --lon<str>]       #? Coordinates in decimal degrees
   [--zipcode / --zip<str>]    #? ZIP or postal code
   [--location<str>]            #? Place name
+  [--output<output_formats>] | [--json] | [--yaml] | [--table]  #? Override DEFAULT_OUTPUT_FORMAT (default json)
 )
 
-#? Set the default model, location, or API key
+#? Edit CLI settings or save an API key
+@inherit output_options
 .configure()
   init_config || return 1
-  config --interactive
+  config --interactive || return 1
+  local output_format settings
+  output_format="$(resolve_output_format)" || return 1
+  settings="$(jq -c '{DEFAULT_MODEL, DEFAULT_LOCATION, DEFAULT_OUTPUT_FORMAT}' "$HOME/.tropolab/config.json")" || return 1
+  render_output "$output_format" settings "$settings"
 
   #? Save a TropoLab API key in your system credential store
-  .auth()
-    store_api_key
+  .auth(@inherit)
+    local output_format
+    output_format="$(resolve_output_format)" || return 1
+    store_api_key || return 1
+    render_output "$output_format" settings '{"message":"Saved your TropoLab API key."}'
 
   #? Show the supported configuration values
-  .help()
-    -> "DEFAULT_MODEL is a forecast model ID or alias, such as gfs or ifs."
-    -> "DEFAULT_LOCATION accepts zipcode/73069, location/Norman, or latlon/35.22,-97.44."
-    -> "zipcode/00000 means the location has not been set."
-    -> "Use tropolab configure auth to save your key. TROPOLAB_API_KEY overrides the saved key."
+  .help(@inherit)
+    local output_format
+    output_format="$(resolve_output_format)" || return 1
+    render_output "$output_format" settings '{
+      "DEFAULT_MODEL": "Forecast model ID or alias, such as gfs or ifs. Defaults to gfs.",
+      "DEFAULT_LOCATION": "Use zipcode/73069, location/Norman, or latlon/35.22,-97.44. The default zipcode/00000 means no location is set.",
+      "DEFAULT_OUTPUT_FORMAT": "Output format: json, yaml, or table. Defaults to json.",
+      "TROPOLAB_API_KEY": "Overrides the key saved with tropolab configure auth."
+    }'
 
 #? Get a model's point forecast
 @inherit locparams
@@ -51,13 +69,15 @@
   forecast_request once 0
 
   #? List forecast models, aliases, grids, and variable units
+  @inherit output_options
   .list-models()
     local +x request_api_key
+    local output_format
     prepare_request once 0 || return 1
     local -a request_query=()
     run_request once forecast/models 0 request_query '[]'
 
-  #? Emit matching model runs as newline-delimited JSON
+  #? Watch for matching model runs
   .watch(
     @inherit
     [--interval<int=300>] #? Poll interval in seconds (default 300)
@@ -74,7 +94,7 @@
 )
   outlook_request once 0
 
-  #? Emit new or revised outlooks as newline-delimited JSON
+  #? Watch for new or revised outlooks
   .watch(
     @inherit
     [--interval<int=300>] #? Poll interval in seconds (default 300)
@@ -95,7 +115,7 @@
 )
   alert_request once 0
 
-  #? Emit new alert messages as newline-delimited JSON
+  #? Watch for new alert messages
   .watch(
     @inherit
     [--interval<int=60>] #? Poll interval in seconds (default 60)
