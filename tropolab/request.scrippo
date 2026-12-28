@@ -3,11 +3,13 @@ init_config()
     -f DEFAULT_MODEL gfs
     -f DEFAULT_LOCATION zipcode/00000
     -f DEFAULT_OUTPUT_FORMAT json
+    -f AUTO_JQ false
+    -f AUTO_GLOW false
 
 prepare_request(mode interval)
   if [[ $mode == watch ]] && ! [ "$interval" -gt 0 ] 2>/dev/null
     throw 1 "--interval must be a positive number of seconds"
-  output_format="$(resolve_output_format)" || return 1
+  output_renderer="$(resolve_output_renderer)" || return 1
   request_api_key=${TROPOLAB_API_KEY:-}
   if [[ -z $request_api_key ]]
     request_api_key="$(stored_api_key 2>/dev/null)" || request_api_key=
@@ -100,7 +102,7 @@ report_alert_errors()
 # Command handlers share the options already bound by Scrippo's parent and watch commands.
 forecast_request(mode wait_seconds)
   local +x request_api_key
-  local output_format
+  local output_renderer
   prepare_request -- "$mode" "$wait_seconds" || return 1
   init_config || return 1
   local zip="$zipcode"
@@ -128,7 +130,7 @@ forecast_request(mode wait_seconds)
 
 outlook_request(mode wait_seconds)
   local +x request_api_key
-  local output_format
+  local output_renderer
   prepare_request -- "$mode" "$wait_seconds" || return 1
   init_config || return 1
   local zip="$zipcode"
@@ -139,7 +141,7 @@ outlook_request(mode wait_seconds)
 
 alert_request(mode wait_seconds)
   local +x request_api_key
-  local output_format
+  local output_renderer
   prepare_request -- "$mode" "$wait_seconds" || return 1
   init_config || return 1
   local zip="$zipcode"
