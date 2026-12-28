@@ -1,0 +1,184 @@
+# Keep the codes and aliases in sync with the TropoLab API (tropolab_v2/nws.py).
+alert_reference(renderer)
+  render_output "$renderer" alert-reference '{
+  "matching": "Codes are case-insensitive. Separate values within one filter with commas (OR). Different filters must all match (AND). Quote arguments that contain spaces.",
+  "filters": {
+    "--k": {
+      "description": "Product class",
+      "values": {
+        "O": "Operational product",
+        "T": "Test product",
+        "E": "Experimental product",
+        "X": "Experimental VTEC in Operational product",
+        "SWOMCD": "Storm Prediction Center (SPC) Mesoscale Convective Discussion",
+        "FFGMPD": "Weather Prediction Center (WPC) Mesoscale Precipitation Discussion"
+      }
+    },
+    "--pp": {
+      "description": "Phenomenon or mesoscale concern. The listed equivalents match in either direction.",
+      "values": {
+        "BZ": "Blizzard",
+        "WS": "Winter Storm",
+        "WW": "Winter Weather",
+        "SN": "Snow",
+        "HS": "Heavy Snow",
+        "LE": "Lake Effect Snow",
+        "LB": "Lake Effect Snow & Blowing Snow",
+        "BS": "Blowing/Drifting Snow",
+        "SB": "Snow & Blowing Snow",
+        "IP": "Sleet",
+        "HP": "Heavy Sleet",
+        "ZR": "Freezing Rain",
+        "IS": "Ice Storm",
+        "FZ": "Freeze",
+        "ZF": "Freezing Fog",
+        "FR": "Frost",
+        "WC": "Wind Chill",
+        "EC": "Extreme Cold",
+        "WI": "Wind",
+        "HW": "High Wind",
+        "LW": "Lake Wind",
+        "FG": "Dense Fog",
+        "SM": "Dense Smoke",
+        "HT": "Heat",
+        "EH": "Excessive Heat",
+        "DU": "Blowing Dust",
+        "DS": "Dust Storm",
+        "FL": "Flood",
+        "FF": "Flash Flood",
+        "SV": "Severe Thunderstorm",
+        "TO": "Tornado",
+        "FW": "Fire Weather",
+        "RH": "Radiological Hazard",
+        "VO": "Volcano",
+        "AF": "Volcanic Ashfall",
+        "AS": "Air Stagnation",
+        "AV": "Avalanche",
+        "TS": "Tsunami",
+        "MA": "Marine",
+        "SC": "Small Craft",
+        "GL": "Gale",
+        "SR": "Storm",
+        "HF": "Hurricane Force Wind",
+        "TR": "Tropical Storm",
+        "HU": "Hurricane",
+        "TY": "Typhoon",
+        "TI": "Inland Tropical Storm Wind",
+        "HI": "Inland Hurricane Wind",
+        "LS": "Lakeshore Flood",
+        "CF": "Coastal Flood",
+        "UP": "Ice Accretion",
+        "LO": "Low Water",
+        "SU": "High Surf",
+        "TORN": "Tornado Potential",
+        "WIND": "Damaging Convective Wind",
+        "HAIL": "Large Hail Potential",
+        "CONV": "Severe Convection / Thunderstorm Potential (General)",
+        "FLASH FLOOD": "Excessive Rainfall / Flash Flooding Risk",
+        "SNOW": "Heavy Snowfall / Mesoscale Snow Banding",
+        "BLIZZARD": "Blizzard Conditions (High Winds & Reduced Visibility)",
+        "FREEZING RAIN": "Freezing Rain / Ice Accumulation Rates",
+        "FIRE": "Critical Fire Weather / Dry Thunderstorms"
+      },
+      "equivalents": {
+        "TO": ["TORN"],
+        "SV": ["CONV", "WIND", "HAIL"],
+        "WI": ["WIND"],
+        "HW": ["WIND"],
+        "FF": ["FLASH FLOOD"],
+        "FL": ["FLASH FLOOD"],
+        "SN": ["SNOW"],
+        "HS": ["SNOW"],
+        "LE": ["SNOW"],
+        "LB": ["SNOW"],
+        "BS": ["SNOW"],
+        "SB": ["SNOW"],
+        "WS": ["SNOW"],
+        "WW": ["SNOW"],
+        "BZ": ["BLIZZARD"],
+        "ZR": ["FREEZING RAIN"],
+        "IS": ["FREEZING RAIN"],
+        "UP": ["FREEZING RAIN"],
+        "FW": ["FIRE"]
+      }
+    },
+    "--aaa": {
+      "description": "Action taken on the event",
+      "values": {
+        "NEW": "New event",
+        "CON": "Event continued",
+        "EXT": "Event extended (time)",
+        "EXA": "Event extended (area)",
+        "EXB": "Event extended (both time and area)",
+        "UPG": "Event upgraded",
+        "CAN": "Event cancelled",
+        "EXP": "Event expired",
+        "COR": "Correction",
+        "ROU": "Routine",
+        "UPDATE": "Mid-event evolution, status check, or downstream propagation"
+      }
+    },
+    "--s": {
+      "description": "Alert significance. Mesoscale discussions have no significance code.",
+      "values": {
+        "W": "Warning",
+        "A": "Watch",
+        "Y": "Advisory",
+        "S": "Statement"
+      }
+    },
+    "--ccc": {
+      "description": "Watch likelihood. Applies to mesoscale discussions.",
+      "values": {
+        "95%": "Watch needed soon",
+        "80% – 95%": "Watch likely",
+        "40% – 60%": "Watch possible",
+        "5% – 20%": "Watch unlikely",
+        "N/A": "Not applicable"
+      },
+      "aliases": {
+        "95%": ["95", "WATCH NEEDED SOON", "NEEDED SOON"],
+        "80% – 95%": ["80%-%95%", "80%-95%", "80-95", "80%", "80", "WATCH LIKELY", "LIKELY"],
+        "40% – 60%": ["40%-60%", "40-60", "40%", "60%", "40", "60", "WATCH POSSIBLE", "POSSIBLE"],
+        "5% – 20%": ["5%-20%", "5-20", "5%", "20%", "5", "20", "WATCH UNLIKELY", "UNLIKELY"],
+        "N/A": ["NA", "NONE", "NOT APPLICABLE"]
+      }
+    },
+    "--ic": {
+      "description": "Issuing centre. A VTEC office ID such as KOUN also works.",
+      "values": {
+        "SPC": "Storm Prediction Center (Norman, OK)",
+        "WPC": "Weather Prediction Center (College Park, MD)"
+      },
+      "aliases": {
+        "SPC": ["KWNS", "KSPC", "WNS"],
+        "WPC": ["KWNH", "KWPC", "WNH"]
+      }
+    },
+    "--oi": {
+      "description": "Operational impact. Applies to mesoscale discussions.",
+      "values": {
+        "PRE-WATCH": "Coordination and heads-up before an official watch issuance",
+        "IN-WATCH": "Monitoring active watch progression, upgrades, or downgrade trends",
+        "LOCAL HAZARD": "Tracking a localized hazard"
+      },
+      "aliases": {
+        "PRE-WATCH": ["PREWATCH", "PRE_WATCH"],
+        "IN-WATCH": ["INWATCH", "IN_WATCH"],
+        "LOCAL HAZARD": ["LOCAL_HAZARD", "LOCALHAZARD"]
+      }
+    }
+  },
+  "options": {
+    "--nationwide": "Cover the entire country. Mutually exclusive with the other location options.",
+    "--lat and --lon": "Latitude and longitude in decimal degrees. Pass both together.",
+    "--zip / --zipcode": "ZIP or postal code.",
+    "--location": "Place name.",
+    "Location default": "Use the saved location if no location option is supplied.",
+    "--interval": "For alerts watch only. Positive polling interval in seconds. Defaults to 60.",
+    "--output": "Choose json, yaml, table, or md. Overrides DEFAULT_OUTPUT_FORMAT.",
+    "--json / --yaml / --table / --md": "Shortcuts for the corresponding --output values.",
+    "--help": "Show command usage."
+  },
+  "examples": ["tropolab alerts --nationwide --pp TO,SV --s W", "tropolab alerts watch --nationwide --k SWOMCD --ccc \"WATCH LIKELY\""]
+  }'

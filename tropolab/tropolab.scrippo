@@ -1,26 +1,27 @@
 #! /usr/bin/env scrippo
 @info
   --name tropolab
-  --version 0.3.0
+  --version 0.5.0
   --description "TropoLab forecasts, outlooks, and weather alerts"
 
 @import scrippo/*
 @import scrippo/config
 @import ./auth.scrippo
 @import ./output.scrippo
+@import ./reference.scrippo
 @import ./request.scrippo
 @import ./watch.scrippo
 
 @define type models<str>
-@define type output_formats<{json yaml table}>
+@define type output_formats<{json yaml table md}>
 @define interface output_options(
-  [--output<output_formats>] | [--json] | [--yaml] | [--table]  #? Override DEFAULT_OUTPUT_FORMAT (default json)
+  [--output<output_formats>] | [--json] | [--yaml] | [--table] | [--md]  #? Override DEFAULT_OUTPUT_FORMAT (default json)
 )
 @define interface locparams(
   [--lat<str> --lon<str>]       #? Coordinates in decimal degrees
   [--zipcode / --zip<str>]    #? ZIP or postal code
   [--location<str>]            #? Place name
-  [--output<output_formats>] | [--json] | [--yaml] | [--table]  #? Override DEFAULT_OUTPUT_FORMAT (default json)
+  [--output<output_formats>] | [--json] | [--yaml] | [--table] | [--md]  #? Override DEFAULT_OUTPUT_FORMAT (default json)
 )
 
 #? Edit CLI settings or save an API key
@@ -28,26 +29,28 @@
 .configure()
   init_config || return 1
   config --interactive || return 1
-  local output_format settings
-  output_format="$(resolve_output_format)" || return 1
-  settings="$(jq -c '{DEFAULT_MODEL, DEFAULT_LOCATION, DEFAULT_OUTPUT_FORMAT}' "$HOME/.tropolab/config.json")" || return 1
-  render_output "$output_format" settings "$settings"
+  local output_renderer settings
+  output_renderer="$(resolve_output_renderer)" || return 1
+  settings="$(jq -c '{DEFAULT_MODEL, DEFAULT_LOCATION, DEFAULT_OUTPUT_FORMAT, AUTO_JQ, AUTO_GLOW}' "$HOME/.tropolab/config.json")" || return 1
+  render_output "$output_renderer" settings "$settings"
 
   #? Save a TropoLab API key in your system credential store
   .auth(@inherit)
-    local output_format
-    output_format="$(resolve_output_format)" || return 1
+    local output_renderer
+    output_renderer="$(resolve_output_renderer)" || return 1
     store_api_key || return 1
-    render_output "$output_format" settings '{"message":"Saved your TropoLab API key."}'
+    render_output "$output_renderer" settings '{"message":"Saved your TropoLab API key."}'
 
   #? Show the supported configuration values
   .help(@inherit)
-    local output_format
-    output_format="$(resolve_output_format)" || return 1
-    render_output "$output_format" settings '{
+    local output_renderer
+    output_renderer="$(resolve_output_renderer)" || return 1
+    render_output "$output_renderer" settings '{
       "DEFAULT_MODEL": "Forecast model ID or alias, such as gfs or ifs. Defaults to gfs.",
       "DEFAULT_LOCATION": "Use zipcode/73069, location/Norman, or latlon/35.22,-97.44. The default zipcode/00000 means no location is set.",
-      "DEFAULT_OUTPUT_FORMAT": "Output format: json, yaml, or table. Defaults to json.",
+      "DEFAULT_OUTPUT_FORMAT": "Choose json, yaml, table, or md. Defaults to json.",
+      "AUTO_JQ": "Pretty-print JSON through jq. Defaults to false.",
+      "AUTO_GLOW": "Render Markdown through glow. Defaults to false.",
       "TROPOLAB_API_KEY": "Overrides the key saved with tropolab configure auth."
     }'
 
@@ -68,11 +71,11 @@
 )
   forecast_request once 0
 
-  #? List forecast models, aliases, grids, and variable units
+  #? Show forecast models, aliases, grids, and variable units
   @inherit output_options
-  .list-models()
+  .reference()
     local +x request_api_key
-    local output_format
+    local output_renderer
     prepare_request once 0 || return 1
     local -a request_query=()
     run_request once forecast/models 0 request_query '[]'
@@ -114,6 +117,13 @@
   [--oi<str>]      #? Operational impact
 )
   alert_request once 0
+
+  #? Show alert options, filter codes, and their meanings
+  @inherit output_options
+  .reference()
+    local output_renderer
+    output_renderer="$(resolve_output_renderer)" || return 1
+    alert_reference "$output_renderer"
 
   #? Watch for new alert messages
   .watch(

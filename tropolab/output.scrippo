@@ -1,4 +1,4 @@
-resolve_output_format()
+resolve_output_renderer()
   command -v jq >/dev/null || throw 1 "tropolab requires jq"
   local selected=$output config_path="$HOME/.tropolab/config.json"
   if $json
@@ -7,24 +7,40 @@ resolve_output_format()
     selected=yaml
   elif $table
     selected=table
-  elif [[ -z $selected ]]
-    selected=json
-    if [[ -f $config_path ]]
-      selected="$(jq -er 'if has("DEFAULT_OUTPUT_FORMAT") then .DEFAULT_OUTPUT_FORMAT | strings else "json" end' "$config_path")" ||
-        throw 1 "Set DEFAULT_OUTPUT_FORMAT to json, yaml, or table with tropolab configure"
-  case $selected
-    json | yaml | table) -> "$selected"
-    *) throw 1 "Set DEFAULT_OUTPUT_FORMAT to json, yaml, or table with tropolab configure"
+  elif $md
+    selected=md
 
-render_output(format kind document [stream<bool=false>])
-  case $format
+  if [[ ! -f $config_path ]]
+    -> "${selected:-json}"
+    return 0
+
+  local renderer renderer_filter='
+    (if $selected != "" then $selected
+     elif has("DEFAULT_OUTPUT_FORMAT") then .DEFAULT_OUTPUT_FORMAT
+     else "json" end) as $format
+    | select($format | IN("json", "yaml", "table", "md"))
+    | if $format == "json" and .AUTO_JQ == true then "jq"
+      elif $format == "md" and .AUTO_GLOW == true then "glow"
+      else $format end
+  '
+  renderer="$(jq -er --arg selected "$selected" "$renderer_filter" "$config_path")" || throw 1 "Set DEFAULT_OUTPUT_FORMAT to json, yaml, table, or md with tropolab configure"
+  if [[ $renderer == glow ]]
+    command -v glow >/dev/null || throw 1 "Install glow or disable AUTO_GLOW with tropolab configure"
+  -> "$renderer"
+
+render_output(renderer kind document [stream<bool=false>])
+  case $renderer
     json) printf '%s\n' "$document"
+    jq) jq . <<< "$document"
     yaml)
       if $stream
         printf '%s\n' '---' || return 1
       render_yaml "$document"
-    table)
-      render_table "$kind" "$document" "$stream" || return 1
+    md | table | glow)
+      if [[ $renderer == glow ]]
+        (set -o pipefail && render_table md "$kind" "$document" "$stream" | glow -) || return 1
+      else
+        render_table "$renderer" "$kind" "$document" "$stream" || return 1
       if $stream
         printf '\n'
 
@@ -54,8 +70,8 @@ render_yaml(document)
     yaml("")
   ' <<< "$document"
 
-render_table(kind document stream<bool>)
-  jq -r --arg kind "$kind" --argjson stream "$stream" '
+render_table(format kind document stream<bool>)
+  jq -r --arg format "$format" --arg kind "$kind" --argjson stream "$stream" '
     def forecast_rows:
       . as $run
       | (.hourly | keys - ["time"]) as $fields
@@ -64,8 +80,20 @@ render_table(kind document stream<bool>)
         ],
         (.hourly.time | to_entries[] | .key as $index
           | [.value, $run.initialization] + [($fields | .[]) | $run.hourly[.][$index]]);
+    def alert_reference_rows:
+      ["Option", "Code", "Meaning"],
+      ["Matching", "", .matching],
+      (.filters | to_entries[] | .key as $flag | .value as $filter
+        | [$flag, "", $filter.description],
+          ($filter.values | to_entries[] | .key as $code |
+            [$flag, $code, (.value +
+              (if $filter.aliases[$code] then " (Aliases: " + ($filter.aliases[$code] | join(", ")) + ")" else "" end) +
+              (if $filter.equivalents[$code] then " (Matches: " + ($filter.equivalents[$code] | join(", ")) + ")" else "" end))])),
+      (.options | to_entries[] | [.key, "", .value]),
+      (.examples[] | ["Example", "", .]);
     def rows:
       if $kind == "forecast" then forecast_rows
+      elif $kind == "alert-reference" then alert_reference_rows
       elif $kind == "models" then
         ["Model", "Name", "Aliases", "Available", "Step (min)", "Horizon (h)"],
         (.models[] | [.id, .name, ((.aliases // []) | join(", ")), .available, .interval_minutes, .horizon_hours])
@@ -80,11 +108,18 @@ render_table(kind document stream<bool>)
         ["Setting", "Value"], (to_entries[] | [.key, .value])
       end;
     def cell: if . == null then "" else tostring | gsub("[[:cntrl:]]"; " ") end;
-    [rows | map(cell)] as $rows
-    | [$rows | transpose[] | map(length) | max] as $widths
-    | ($rows | .[]) | to_entries | map(
+    def plain_table:
+      . as $rows
+      | [$rows | transpose[] | map(length) | max] as $widths
+      | ($rows | .[]) | to_entries | map(
         .key as $i | .value as $text
         | if $i == ($widths | length) - 1 then $text
           else $text + (" " * (($widths | .[$i]) - ($text | length))) end
-      ) | join("  ")
+        ) | join("  ");
+    def markdown_table:
+      def escape: gsub("(?<char>[\\\\|*_\u0060~\\[\\]<>!&])"; "\\" + .char);
+      .[0:1] + [.[0] | map("---")] + .[1:]
+      | .[] | map(escape) | "| " + join(" | ") + " |";
+    [rows | map(cell)]
+    | if $format == "md" then markdown_table else plain_table end
   ' <<< "$document"
