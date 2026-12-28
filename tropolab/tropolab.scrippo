@@ -50,6 +50,13 @@
 )
   forecast_request once 0
 
+  #? List forecast models, aliases, grids, and variable units
+  .list-models()
+    local +x request_api_key
+    prepare_request once 0 || return 1
+    local -a request_query=()
+    run_request once forecast/models 0 request_query '[]'
+
   #? Emit matching model runs as newline-delimited JSON
   .watch(
     @inherit

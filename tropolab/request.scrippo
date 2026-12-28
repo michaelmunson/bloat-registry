@@ -1,5 +1,4 @@
 init_config()
-  command -v jq >/dev/null || throw 1 "tropolab requires jq"
   config --init "$HOME/.tropolab/config.json"
     -f DEFAULT_MODEL gfs
     -f DEFAULT_LOCATION zipcode/00000
@@ -15,10 +14,10 @@ prepare_request(mode interval)
   if [[ $request_api_key == *$'\r'* || $request_api_key == *$'\n'* ]]
     throw 1 "The TropoLab API key must be a single line"
   command -v curl >/dev/null || throw 1 "tropolab requires curl"
+  command -v jq >/dev/null || throw 1 "tropolab requires jq"
   if [[ $mode == watch ]]
     trap 'exit 130' INT
     trap 'exit 143' TERM
-  init_config
 
 resolve_location(use_nationwide<bool>)
   if $use_nationwide
@@ -101,6 +100,7 @@ report_alert_errors()
 forecast_request(mode wait_seconds)
   local +x request_api_key
   prepare_request -- "$mode" "$wait_seconds" || return 1
+  init_config || return 1
   local zip="$zipcode"
   resolve_location false || return 1
   if [[ -z $model ]]
@@ -127,6 +127,7 @@ forecast_request(mode wait_seconds)
 outlook_request(mode wait_seconds)
   local +x request_api_key
   prepare_request -- "$mode" "$wait_seconds" || return 1
+  init_config || return 1
   local zip="$zipcode"
   resolve_location false || return 1
   local -a request_query=()
@@ -136,6 +137,7 @@ outlook_request(mode wait_seconds)
 alert_request(mode wait_seconds)
   local +x request_api_key
   prepare_request -- "$mode" "$wait_seconds" || return 1
+  init_config || return 1
   local zip="$zipcode"
   resolve_location "$nationwide" || return 1
   local -a request_query=()
