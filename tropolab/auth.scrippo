@@ -1,0 +1,20 @@
+store_api_key()
+  if [[ ! -t 0 ]]
+    throw 1 "Run tropolab configure auth in an interactive terminal"
+  case $(uname -s)
+    Darwin)
+      printf '%s\n' 'Paste your TropoLab API key at the Keychain password prompts.' >&2
+      # A final -w lets Keychain read the key directly from the terminal.
+      security add-generic-password -a api-key -s com.tropolab.cli -l 'TropoLab API key' -U -w || throw 1 "Could not save the API key in macOS Keychain"
+    Linux)
+      command -v secret-tool >/dev/null || throw 1 "Install secret-tool and use a desktop session with Secret Service to save your key"
+      printf '%s\n' 'Paste your TropoLab API key at the password prompt.' >&2
+      secret-tool store --label='TropoLab API key' service com.tropolab.cli account api-key || throw 1 "Could not save the API key in Secret Service"
+    *) throw 1 "Credential storage is available on macOS and Linux. Set TROPOLAB_API_KEY on this system."
+  -> "Saved your TropoLab API key."
+
+stored_api_key()
+  case $(uname -s)
+    Darwin) security find-generic-password -a api-key -s com.tropolab.cli -w
+    Linux) secret-tool lookup service com.tropolab.cli account api-key
+    *) return 1

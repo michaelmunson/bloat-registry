@@ -1,0 +1,96 @@
+#! /usr/bin/env scrippo
+@info
+  --name tropolab
+  --version 0.1.0
+  --description "TropoLab forecasts, outlooks, and weather alerts"
+
+@import scrippo/*
+@import scrippo/config
+@import ./auth.scrippo
+@import ./request.scrippo
+@import ./watch.scrippo
+
+@define type models<str>
+@define interface locparams(
+  [--lat<str> --lon<str>]       #? Coordinates in decimal degrees
+  [--zipcode / --zip<str>]    #? ZIP or postal code
+  [--location<str>]            #? Place name
+)
+
+#? Set the default model, location, or API key
+.configure()
+  init_config || return 1
+  config --interactive
+
+  #? Save a TropoLab API key in your system credential store
+  .auth()
+    store_api_key
+
+  #? Show the supported configuration values
+  .help()
+    -> "DEFAULT_MODEL is a forecast model ID or alias, such as gfs or ifs."
+    -> "DEFAULT_LOCATION accepts zipcode/73069, location/Norman, or latlon/35.22,-97.44."
+    -> "zipcode/00000 means the location has not been set."
+    -> "Use tropolab configure auth to save your key. TROPOLAB_API_KEY overrides the saved key."
+
+#? Get a model's point forecast
+@inherit locparams
+.forecast(
+  [--model<models>]                      #? Model ID or alias
+  [--start<str>]                         #? First valid time (ISO 8601 with time zone)
+  [--end<str>]                           #? Exclusive end (requires --start)
+  [--days<int>]                          #? Window length in days
+  [--hours<int>]                         #? Window length in hours
+  [--cell-selection<{land nearest}>]     #? Model grid cell selection
+  [--elevation<str>]                     #? Override elevation in metres
+  [--downscale<{true false}>]            #? Adjust surface temperature to the requested elevation
+  [--grid<str>]                          #? Grid ID from the model catalog
+  [--params<str>...]                     #? Forecast fields; watch also accepts quoted comparisons
+  [--units<str>...]                      #? For example, fahrenheit inch mph
+)
+  forecast_request once 0
+
+  #? Emit matching model runs as newline-delimited JSON
+  .watch(
+    @inherit
+    [--interval<int=300>] #? Poll interval in seconds (default 300)
+  )
+    forecast_request -- watch "$interval"
+
+#? Get SPC severe weather or WPC excessive rainfall outlooks
+@inherit locparams
+.outlooks(
+  [--office<{spc wpc}=spc>]    #? Outlook office
+  [--day<int>]                #? Outlook day (0 is Day 1)
+  [--start<str>]              #? Keep outlooks valid at or after this time
+  [--end<str>]                #? Keep outlooks valid at or before this time
+)
+  outlook_request once 0
+
+  #? Emit new or revised outlooks as newline-delimited JSON
+  .watch(
+    @inherit
+    [--interval<int=300>] #? Poll interval in seconds (default 300)
+  )
+    outlook_request -- watch "$interval"
+
+#? Get active NWS alerts and mesoscale discussions
+@inherit locparams
+.alerts(
+  [--nationwide]   #? Cover the entire country
+  [--k<str>]       #? Product class
+  [--pp<str>]      #? Phenomenon or concern, such as TO for tornadoes
+  [--aaa<str>]     #? Action, such as NEW
+  [--s<str>]       #? Significance, such as W for warnings
+  [--ccc<str>]     #? Watch likelihood
+  [--ic<str>]      #? Issuing centre
+  [--oi<str>]      #? Operational impact
+)
+  alert_request once 0
+
+  #? Emit new alert messages as newline-delimited JSON
+  .watch(
+    @inherit
+    [--interval<int=60>] #? Poll interval in seconds (default 60)
+  )
+    alert_request -- watch "$interval"

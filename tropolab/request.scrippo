@@ -1,0 +1,143 @@
+init_config()
+  command -v jq >/dev/null || throw 1 "tropolab requires jq"
+  config --init "$HOME/.tropolab/config.json"
+    -f DEFAULT_MODEL gfs
+    -f DEFAULT_LOCATION zipcode/00000
+
+prepare_request(mode interval)
+  if [[ $mode == watch ]] && ! [ "$interval" -gt 0 ] 2>/dev/null
+    throw 1 "--interval must be a positive number of seconds"
+  request_api_key=${TROPOLAB_API_KEY:-}
+  if [[ -z $request_api_key ]]
+    request_api_key="$(stored_api_key 2>/dev/null)" || request_api_key=
+  if [[ -z $request_api_key ]]
+    throw 1 "Run tropolab configure auth or set TROPOLAB_API_KEY before querying the TropoLab API"
+  if [[ $request_api_key == *$'\r'* || $request_api_key == *$'\n'* ]]
+    throw 1 "The TropoLab API key must be a single line"
+  command -v curl >/dev/null || throw 1 "tropolab requires curl"
+  if [[ $mode == watch ]]
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+  init_config
+
+resolve_location(use_nationwide<bool>)
+  if $use_nationwide
+    if [[ -n $lat || -n $lon || -n $zip || -n $location ]]
+      throw 1 "--nationwide cannot be combined with location flags"
+    return 0
+  if [[ -z $lat && -z $lon && -z $zip && -z $location ]]
+    local saved_location
+    saved_location="$(config DEFAULT_LOCATION)" || return 1
+    case $saved_location
+      zipcode/*) zip=${saved_location#zipcode/}
+      location/*) location=${saved_location#location/}
+      latlon/*,*)
+        local coordinates=${saved_location#latlon/}
+        lat=${coordinates%%,*}
+        lon=${coordinates#*,}
+      *) throw 1 "Set DEFAULT_LOCATION with tropolab configure or pass location flags"
+    if [[ $zip == 00000 || ( -z $lat && -z $lon && -z $zip && -z $location ) ]]
+      throw 1 "Set your location with tropolab configure or pass location flags"
+  if [[ ( -n $lat && -z $lon ) || ( -n $lon && -z $lat ) ]]
+    throw 1 "Use --lat and --lon together"
+  if [[ ( -n $lat && ( -n $zip || -n $location ) ) || ( -n $zip && -n $location ) ]]
+    throw 1 "Choose one location: coordinates, ZIP code, or place name"
+
+append_query(target<ref list> fields...)
+  local field
+  for field in $fields
+    if [[ -n ${!field} ]]
+      target+=(--data-urlencode "$field=${!field}")
+
+api_get(route curl_query<ref list>)
+  local raw status_line status response_body message
+  local origin=https://api.tropolab.com
+  retry_after=
+  raw="$(printf 'X-API-Key: %s\n' "$request_api_key" | curl --disable --silent --show-error --connect-timeout 10 --max-time 90 --header @- --get "${curl_query[@]}" --write-out '\n%{http_code} %header{retry-after}' -- "$origin/$route")" || return 2
+  status_line=${raw##*$'\n'}
+  status=${status_line%% *}
+  retry_after=${status_line#* }
+  response_body=${raw%$'\n'*}
+  if [[ $status == 2[0-9][0-9] ]]
+    api_response="$(jq -ces 'select(length == 1) | .[0] | objects' <<< "$response_body")"
+    if [[ $? == 0 ]]
+      return 0
+    printf 'tropolab: invalid JSON response from /%s\n' "$route" >&2
+    return 2
+  message="$(jq -r '.error.message // .detail // empty | if type == "string" then . else tojson end' <<< "$response_body" 2>/dev/null)"
+  printf 'tropolab: /%s returned HTTP %s%s\n' "$route" "$status" "${message:+: $message}" >&2
+  if [[ $status == 408 || $status == 429 || $status == 5[0-9][0-9] ]]
+    return 2
+  if [[ $route == forecast/* && $status == 404 ]] && jq -e '.error.code == "forecast_unavailable"' <<< "$response_body" >/dev/null 2>&1
+    return 2
+  return 1
+
+fetch(mode route period<int> fetch_query<ref list>)
+  if [[ $mode == once ]]
+    api_get "$route" fetch_query
+    return $?
+
+  local backoff=$((10#$period)) maximum_delay=900 delay status
+  if (( backoff > maximum_delay ))
+    maximum_delay=$backoff
+  while true
+    api_get "$route" fetch_query
+    status=$?
+    if [[ $status != 2 ]]
+      return "$status"
+    delay=$backoff
+    if [[ $retry_after =~ ^[0-9]{1,9}$ ]] && (( 10#$retry_after > delay ))
+      delay=$((10#$retry_after))
+    sleep "$delay" || return 1
+    if (( backoff < maximum_delay / 2 ))
+      backoff=$((backoff * 2))
+    else
+      backoff=$maximum_delay
+
+report_alert_errors()
+  jq -r '.errors[]? | "tropolab: alert source: \(.)"' <<< "$api_response" >&2
+
+# Command handlers share the options already bound by Scrippo's parent and watch commands.
+forecast_request(mode wait_seconds)
+  local +x request_api_key
+  prepare_request -- "$mode" "$wait_seconds" || return 1
+  local zip="$zipcode"
+  resolve_location false || return 1
+  if [[ -z $model ]]
+    model="$(config DEFAULT_MODEL)" || return 1
+  if [[ ! $model =~ ^[A-Za-z0-9_-]{1,80}$ ]]
+    throw 1 "Use a forecast model ID or alias, such as gfs"
+  local selection unit_selection
+  selection="$(forecast_selection "$mode" params)" || return 1
+  unit_selection="$(list --join , units)" || return 1
+  local params units="$unit_selection" predicates
+  params="$(jq -r .params <<< "$selection")"
+  predicates="$(jq -c .predicates <<< "$selection")"
+  local -a request_query=()
+  if [[ -z $lat ]]
+    local api_response retry_after
+    local -a geocode_query=()
+    append_query geocode_query zip location
+    fetch "$mode" geocode "$wait_seconds" geocode_query || return 1
+    lat="$(jq -er '.latitude | numbers' <<< "$api_response")" || throw 1 "Geocode response has no latitude"
+    lon="$(jq -er '.longitude | numbers' <<< "$api_response")" || throw 1 "Geocode response has no longitude"
+  append_query request_query lat lon start end days hours cell_selection elevation downscale grid params units
+  run_request "$mode" "forecast/$model" "$wait_seconds" request_query "$predicates"
+
+outlook_request(mode wait_seconds)
+  local +x request_api_key
+  prepare_request -- "$mode" "$wait_seconds" || return 1
+  local zip="$zipcode"
+  resolve_location false || return 1
+  local -a request_query=()
+  append_query request_query lat lon zip location day start end
+  run_request "$mode" "outlooks/$office" "$wait_seconds" request_query '[]'
+
+alert_request(mode wait_seconds)
+  local +x request_api_key
+  prepare_request -- "$mode" "$wait_seconds" || return 1
+  local zip="$zipcode"
+  resolve_location "$nationwide" || return 1
+  local -a request_query=()
+  append_query request_query lat lon zip location k pp aaa s ccc ic oi
+  run_request "$mode" alerts/nws "$wait_seconds" request_query '[]'
