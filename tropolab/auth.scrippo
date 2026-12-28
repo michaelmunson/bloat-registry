@@ -11,7 +11,6 @@ store_api_key()
       printf '%s\n' 'Paste your TropoLab API key at the password prompt.' >&2
       secret-tool store --label='TropoLab API key' service com.tropolab.cli account api-key || throw 1 "Could not save the API key in Secret Service"
     *) throw 1 "Credential storage is available on macOS and Linux. Set TROPOLAB_API_KEY on this system."
-  -> "Saved your TropoLab API key."
 
 stored_api_key()
   case $(uname -s)
