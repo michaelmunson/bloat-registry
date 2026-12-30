@@ -1,7 +1,7 @@
 #! /usr/bin/env scrippo
 @info
   --name tropolab
-  --version 0.5.0
+  --version 0.6.0
   --description "TropoLab forecasts, outlooks, and weather alerts"
 
 @import scrippo/*
@@ -125,9 +125,9 @@
     output_renderer="$(resolve_output_renderer)" || return 1
     alert_reference "$output_renderer"
 
-  #? Watch for new alert messages
+  #? Stream new alert messages as they are issued
   .watch(
     @inherit
-    [--interval<int=60>] #? Poll interval in seconds (default 60)
+    [--interval<int=60>] #? Seconds between polls while the stream is unavailable (default 60)
   )
     alert_request -- watch "$interval"

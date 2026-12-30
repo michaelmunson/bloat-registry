@@ -64,6 +64,61 @@ emit_items(kind)
       render_output "$output_renderer" "$kind" "$payload" true || return 1
       seen["$identity"]=1
 
+# The stream sends a line at least every 15 seconds, so 45 seconds of silence means it is gone.
+# Returns 1 when output fails, 3 when the stream could not be used.
+read_alert_stream(stream_fd)
+  local line event= data= id= record identity payload opened=false
+  while IFS= read -r -t 45 -u "$stream_fd" line
+    opened=true
+    line=${line%$'\r'}
+    case $line
+      'id: '*) id=${line#id: }
+      'event: '*) event=${line#event: }
+      'data: '*) data=${line#data: }
+      '')
+        if [[ $event == status ]] && jq -e '.connected == false' <<< "$data" >/dev/null
+          return 3
+        if [[ $event == alert ]]
+          record="$(jq -r '. as $alert | [([(.id | select(length > 0)) // .url // $alert, .sent_utc] | tojson), ($alert | tojson)] | join("\t")' <<< "$data")" || return 3
+          identity=${record%%$'\t'*}
+          payload=${record#*$'\t'}
+          if [[ -z ${seen["$identity"]+present} ]]
+            render_output "$output_renderer" alerts "$payload" true || return 1
+            seen["$identity"]=1
+        if [[ -n $id ]]
+          last_event_id=$id
+        event=
+        data=
+  $opened && return 0
+  return 3
+
+# Print what is active, then each alert as the server sends it. While the stream is
+# unavailable this polls every ``delay`` seconds instead.
+watch_alerts(route period<int> stream_query<ref list> delay<int>)
+  local stream_fd stream_pid status
+  local last_event_id=
+  while true
+    local -a resume=()
+    if [[ -n $last_event_id ]]
+      resume=(--header "Last-Event-ID: $last_event_id")
+    # Open the stream before reading what is active, so nothing falls between the two.
+    exec {stream_fd}< <(exec curl --disable --silent --fail --no-buffer --connect-timeout 10 --header @- "${resume[@]}" --get "${stream_query[@]}" -- "https://api.tropolab.com/$route/stream" <<< "X-API-Key: $request_api_key" 2>/dev/null)
+    stream_pid=$!
+    fetch watch "$route" "$period" stream_query || return 1
+    emit_items alerts
+    status=$?
+    if [[ $status != 1 ]]
+      read_alert_stream "$stream_fd"
+      status=$?
+    exec {stream_fd}<&-
+    kill "$stream_pid" 2>/dev/null
+    if [[ $status == 1 ]]
+      return 1
+    if [[ $status == 0 ]]
+      sleep 1 || return 1
+    else
+      sleep "$delay" || return 1
+
 run_request(mode route period<int> poll_query<ref list> predicates)
   local api_response retry_after kind=${route%%/*}
   if [[ $mode == once ]]
@@ -78,6 +133,9 @@ run_request(mode route period<int> poll_query<ref list> predicates)
   local -A seen=()
   local last_initialization=
   local delay=$((10#$period)) status
+  if [[ $kind == alerts ]]
+    watch_alerts "$route" "$period" poll_query "$delay"
+    return $?
   while true
     fetch "$mode" "$route" "$period" poll_query || return 1
     if [[ $kind == forecast ]]
