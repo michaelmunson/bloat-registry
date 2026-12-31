@@ -1,7 +1,7 @@
 #! /usr/bin/env scrippo
 @info
   --name llm
-  --version 0.3.0
+  --version 0.4.0
   --description "Ask a model a question with --model provider/model"
 
 @import scrippo/io
@@ -30,12 +30,45 @@ llm_fireworks(prompt<str> model<str> max_tokens<int> effort<str>)
           return 1
      printf '%s\n' "$content"
 
+ollama_url()
+     host<str>="${OLLAMA_HOST:-127.0.0.1}"
+     host="${host%/}"
+     if [[ $host != *://* ]]
+          if [[ $host != *:* ]]
+               host="$host:11434"
+          host="http://$host"
+     printf '%s\n' "$host"
+
+llm_ollama(prompt<str> model<str> max_tokens<int> effort<str>)
+     # Ollama rejects think=true for models without the thinking capability.
+     think<bool>=true
+     if [[ $effort == low ]]
+          think=false
+
+     url<str>="$(ollama_url)"
+     payload<str>="$(jq -n --arg message "$prompt" --arg model "$model" --argjson max_tokens "$max_tokens" --argjson think "$think" '{model: $model, messages: [{role: "user", content: $message}], stream: false, think: $think, options: {num_predict: $max_tokens}}')" || return 1
+     response<str>
+     if ! response=$(curl --fail-with-body -sS -X POST "$url/api/chat" -H "Content-Type: application/json" -d "$payload")
+          if -z "$response"
+               throw 1 "No response from Ollama at $url. Start it with: ollama serve"
+          throw 1 "Ollama: $(jq -r '.error? // .' <<<"$response" 2>/dev/null || printf '%s' "$response")"
+
+     done_reason<str>="$(jq -r '.done_reason // ""' <<<"$response")"
+     content<str>
+     if ! content=$(jq -er '.message.content | select(type == "string" and length > 0)' <<<"$response")
+          if [[ $done_reason == length ]]
+               throw 1 "Ollama used all $max_tokens tokens before it wrote a reply. Increase --max-tokens or use --effort low."
+          throw 1 "Ollama returned an empty reply."
+     if [[ $done_reason == length ]]
+          printf '%s\n' "llm: the reply was cut at $max_tokens tokens" >&2
+     printf '%s\n' "$content"
+
 #? Ask a model a question; defaults can be edited with --configure
 .(
      [prompt<str>] #? question to send; required unless --configure is used
-     [--model<str>] #? codex/model, claude/model, agy/model, or fireworks/model
+     [--model<str>] #? codex/model, claude/model, agy/model, fireworks/model, or ollama/model
      [--max-tokens<int>] #? positive output limit; a prompt instruction for Codex and agy
-     [--effort<str {low medium high xhigh max}>] #? reasoning effort supported by the selected model
+     [--effort<str {low medium high xhigh max}>] #? reasoning effort supported by the selected model; for Ollama, low turns thinking off
      [--configure] #? edit the default model, max_tokens, effort, and Fireworks env_file
 )
      if $configure
@@ -64,7 +97,7 @@ llm_fireworks(prompt<str> model<str> max_tokens<int> effort<str>)
           *) throw 1 "Unknown effort '$effort' (expected low, medium, high, xhigh, or max)."
 
      if [[ $model != */* || -z ${model#*/} ]]
-          throw 1 "Use --model provider/model (codex, claude, agy, or fireworks)."
+          throw 1 "Use --model provider/model (codex, claude, agy, fireworks, or ollama)."
      provider<str>="${model%%/*}"
      model="${model#*/}"
      case $provider
@@ -76,5 +109,7 @@ llm_fireworks(prompt<str> model<str> max_tokens<int> effort<str>)
                agy --model "$model" --effort "$effort" -p "$prompt"$'\n\n'"Keep your response within $max_tokens output tokens."
           fireworks)
                llm_fireworks -- "$prompt" "$model" "$max_tokens" "$effort"
+          ollama)
+               llm_ollama -- "$prompt" "$model" "$max_tokens" "$effort"
           *)
-               throw 1 "Unknown provider '$provider' (expected codex, claude, agy, or fireworks)."
+               throw 1 "Unknown provider '$provider' (expected codex, claude, agy, fireworks, or ollama)."

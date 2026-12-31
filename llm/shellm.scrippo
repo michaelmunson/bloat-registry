@@ -1,7 +1,7 @@
 #! /usr/bin/env scrippo
 @info
   --name shellm
-  --version 0.1.2
+  --version 0.2.0
   --description "wombo(shell, llm): Turn a request into shell commands and queue them on the command line"
 
 @import scrippo/*
@@ -30,17 +30,70 @@ Shell: $shell
 "
 
 
-config --init push
-    -f ai.model "claude/claude-haiku-5-5"
+CUSTOM_MODEL<const str>="shellm"
+CUSTOM_MODEL_MAX_TOKENS<const int>=100
+custom_model_system="Translate the user's request into a single zsh command for macOS (Apple Silicon, BSD userland).
 
+Respond with the command and nothing else. No markdown. No backticks. No code fences. No explanation. No comments. Never repeat the user's request back.
+
+Use BSD flag syntax, not GNU. If the request is not expressible as a command, respond with: false
+
+request: list files by size
+ls -lhS
+
+request: find every png here and below
+find . -type f -name '*.png'
+
+request: whats using port 3000
+lsof -i :3000
+
+request: undo my last commit but keep the changes
+git reset --soft HEAD~1
+
+request: which branches are merged into main
+git branch --merged main
+
+request: how much disk space is left
+df -h /
+
+request: what is the meaning of life
+false"
+
+config --init shellm
+    -f ai.model "ollama/$CUSTOM_MODEL"
+    -f ollama.base_model "qwen2.5-coder:7b"
+
+modelfile(base<str>)
+    printf 'FROM %s\n' "$base"
+    printf 'PARAMETER %s\n' "num_ctx 2048" "num_predict $CUSTOM_MODEL_MAX_TOKENS" "repeat_penalty 1" 'stop ```' "temperature 0" "top_p 0.1"
+    printf 'SYSTEM """%s"""\n' "$custom_model_system"
+
+#? Edit the shellm configuration
 .configure()
     config --interactive
+
+#? Create or replace the local Ollama model that shellm uses by default
+.create-model(
+    [--base<str>] #? Ollama model to build from; defaults to ollama.base_model
+)
+    if ! command -v ollama >/dev/null 2>&1
+        throw 1 "ollama is not installed or not on PATH."
+    base="${base:-$(config ollama.base_model)}"
+    ollama pull "$base" || throw 1 "Failed to pull $base."
+    ollama create "$CUSTOM_MODEL" -f <(modelfile -- "$base") || throw 1 "Failed to create $CUSTOM_MODEL."
 
 .(
     *message
 )
     instructions=$message[@]
-    prompt="$system\n<USER_INSTRUCTIONS>\n$instructions\n</USER_INSTRUCTIONS>"
     model<str>="$(config ai.model)"
-    response<str>="$(llm --model "$model" "$prompt")" || return 1
+    response<str>
+    if [[ $model == "ollama/$CUSTOM_MODEL" ]]
+        # The custom model already contains its system prompt.
+        response="$(llm --model "$model" --effort low --max-tokens "$CUSTOM_MODEL_MAX_TOKENS" -- "$instructions")" || throw 1 "If the model does not exist, run: shellm create-model"
+    else
+        prompt="$system\n<USER_INSTRUCTIONS>\n$instructions\n</USER_INSTRUCTIONS>"
+        response="$(llm --model "$model" "$prompt")" || return 1
+    if [[ $response == "false" ]]
+        throw 1 "The request cannot be expressed as a command."
     shell "$response"
